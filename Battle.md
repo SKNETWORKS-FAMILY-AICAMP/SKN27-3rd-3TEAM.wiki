@@ -9,27 +9,22 @@
 3. [시퀀스 다이어그램](#3-시퀀스-다이어그램)
 4. [배틀 로직](#4-배틀-로직)
 5. [LLM 배틀 봇](#5-llm-배틀-봇)
-6. [AI 랩 배틀 (battle2.py)](#6-ai-랩-배틀-battle2py)
-7. [체육관 리더](#7-체육관-리더)
+6. [체육관 리더](#7-체육관-리더)
 
 ---
 
 ## 1. 개요
 
-배틀 시스템은 두 가지 배틀 모드를 제공합니다.
-
 | 모드 | 화면 | 설명 |
 |---|---|---|
-| 1v1 배틀 시뮬레이터 | `pages/battle.py` | 포켓몬 1마리 선택 → 체육관 리더 9인과 1:1 배틀 |
-| AI 랩 배틀 | `pages/battle2.py` | SSE 스트리밍으로 Groq LLM 봇의 전략 실시간 출력 |
+| 1v1 배틀 시뮬레이터 | `pages/battle.py` | 포켓몬 최대 3마리 선택 → 체육관 리더 9인과 배틀 |
 
 | 항목 | 내용 |
 |---|---|
-| 배틀 엔진 | `backend/battle/battle_service.py` |
-| 체육관 리더 정의 | `backend/battle/gym_leaders.py` |
-| LLM 전략 봇 | Groq `llama-3.3-70b` |
-| 타입 상성 데이터 | Neo4j `AGAINST` 관계 |
-| 데미지 계산 | STAB · 타입 상성 · 크리티컬 · 상태이상 |
+| 배틀 엔진 | `backend/battle/common/processor.py` |
+| LLM 전략 봇 | Groq `llama-3.3-70b-versatile` |
+| 타입 상성 데이터 | `backend/battle/common/utils/efficacy.py` |
+| 데미지 계산 | 스탯 · 자속 · 타입 상성 · 급소 · 상태이상 |
 
 ---
 
@@ -41,13 +36,11 @@ flowchart LR
 
     subgraph FE["Frontend"]
         B1["pages/battle.py\n1v1 시뮬레이터"]
-        B2["pages/battle2.py\nAI 랩 배틀 SSE"]
     end
 
     subgraph BE["Backend"]
         ROUTER["routers/chat.py\n배틀 API"]
-        SVC["battle/battle_service.py\n배틀 로직"]
-        GYM["battle/gym_leaders.py\n체육관 리더 9인"]
+        SVC["battle/battle_service.py\n배틀 로직"
     end
 
     subgraph DB["Data Layer"]
@@ -59,8 +52,8 @@ flowchart LR
         GROQ["Groq LLM\nllama-3.3-70b\n전략 봇"]
     end
 
-    USER --> B1 & B2
-    B1 & B2 --> ROUTER
+    USER --> B1
+    B1 --> ROUTER
     ROUTER --> SVC
     SVC --> NEO4J & PG
     SVC --> GROQ
