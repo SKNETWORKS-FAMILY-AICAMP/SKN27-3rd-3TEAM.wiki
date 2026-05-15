@@ -44,7 +44,6 @@ flowchart LR
 
     subgraph DB["Data Layer"]
         NEO4J[("Neo4j\ntype_efficacy\nATTACK_EFFECTIVE 관계")]
-        PG[("PostgreSQL\n포켓몬 스탯/기술")]
     end
 
     subgraph EXT["외부 서비스"]
@@ -55,7 +54,6 @@ flowchart LR
     B1 --> ROUTER
     ROUTER --> SVC
     SVC --> NEO4J
-    SVC --> PG
     SVC <--> GROQ
 ```
 
