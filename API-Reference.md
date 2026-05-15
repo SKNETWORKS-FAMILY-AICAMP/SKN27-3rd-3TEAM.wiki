@@ -173,7 +173,7 @@ LangGraph Hybrid RAG 추천 해설 생성 + Re-ranking + DB 저장
 
 ---
 
-## 포켓몬 `/api/v1/battle`
+## 배틀 `/api/v1/battle`
 
 ### `POST /api/v1/battle/process_turn`
 사용자와 봇의 선택을 받아 1턴의 시뮬레이션을 수행하고 모든 중간 과정을 반환
