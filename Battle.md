@@ -222,52 +222,40 @@ final_damage = base_damage * stab_multiplier * type_eff * burn_multiplier
 
 ## 5. LLM 배틀 봇
 
-### 5-1. 현재 구현
+## 5-1. 현재 구현
 
-현재 배틀 봇은 기본 상황 판단 + Groq LLM 전략 모드를 지원합니다.
+### 1.1. 기술 스택
+*   **추론 엔진**: Groq API (Llama-3.3-70B-Versatile 모델)
+*   **오케스트레이션**: LangChain, LangGraph
+*   **데이터 소스**: Neo4j Graph DB (포켓몬 스탯, 기술, 타입 정보)
+*   **상태 관리**: LangGraph `TypedDict` 기반의 `BattleState` 활용
 
-- **기본 모드**: 15% 확률로 교체, 나머지는 4개 기술 중 무작위 선택
-- **LLM 전략 모드**: 배틀 상태 JSON을 Groq에 전달하고 최적 기술 선택을 반환받음
+### 1.2 핵심 아키텍처
+*   **단일 노드 추론 (`fast_decision_node`)**: 실시간 배틀의 빠른 응답성을 위해 분석과 결정을 단일 노드로 통합하여 처리합니다.
+*   **배틀 상황 요약**: 현재 출전 중인 포켓몬의 상세 스탯, 타입, 기술 정보 및 교체 가능한 아군 파티 정보를 LLM 친화적인 텍스트 데이터로 변환하여 전달합니다.
+*   **구조화된 출력**: 정규표현식과 JSON 파싱을 통해 LLM의 답변에서 `action_type`(기술/교체) 및 `action_name`을 정확히 추출합니다.
 
-```python
-# Groq에 전달하는 배틀 상태 JSON 예시
-{
-    "my_pokemon": {"name": "리자몽", "hp": 0.6, "types": ["fire", "flying"]},
-    "opponent": {"name": "가디안", "hp": 0.8, "types": ["fairy"]},
-    "available_moves": ["불꽃방사", "에어슬래시", "드래곤클로", "아이언테일"],
-    "turn": 3
-}
-```
+### 1.3 주요 기능
+*   **전략적 기술 선택**: 단순 위력뿐만 아니라 타입 상성을 고려한 기술 선택을 시도합니다.
+*   **사전 행동 결정 (Pre-decision)**: 프론트엔드에서 사용자가 입력 대기 중인 시간에 백엔드에서 미리 봇의 행동을 계산하여 지연 시간을 최소화합니다.
+*   **랜덤 폴백 (Fallback)**: API 오류나 LLM 응답 실패 시 기존의 랜덤 로직으로 즉시 전환되어 게임 흐름을 유지합니다.
 
-### 5-2. LangGraph 고도화 계획 ⚠️ 미구현
+## 5-2. LangGraph 고도화 계획 ⚠️ 미구현
 
-> 아래는 프로젝트 기간 내 미구현된 향후 개선 로드맵입니다. 현재 봇은 기본 모드(랜덤 선택)와 Groq LLM 호출 모드만 동작합니다.
+현재의 단일 노드 구조를 다단계 추론 및 외부 지식 기반 시스템으로 확장할 계획입니다.
 
-기존 랜덤 봇을 LangGraph 기반 지능형 전략 봇으로 고도화하는 계획입니다.
+### 2.1 다단계 추론 노드 확장
+*   **Strategic Analysis Node**: 현재 배틀의 유리/불리 상황을 정밀 분석.
+*   **Opponent Prediction Node**: 상대방(플레이어)이 다음 턴에 행할 가능성이 높은 행동을 예측.
+*   **Action Selection Node**: 분석과 예측을 바탕으로 가장 승률이 높은 행동을 최종 선택.
 
-```mermaid
-flowchart TD
-    START(["배틀 턴 시작"])
-    CTX["Node 1: Context Builder\n배틀 상태를 LLM 친화적 텍스트로 요약"]
-    ANA["Node 2: Strategic Analyzer\n타입 상성, 위협 요소, 교체 필요성 분석"]
-    ACT["Node 3: Action Selector\n유효한 행동 리스트 중 최적 하나 선택"]
-    END(["행동 반환 (move / switch)"])
+### 2.2 RAG (Retrieval-Augmented Generation) 통합
+*   LLM의 내부 지식(Hallucination 위험)에만 의존하지 않고, Neo4j DB를 통해 실시간으로 타입 상성 배율 및 특정 기술의 부가 효과 데이터를 조회하여 프롬프트에 제공함으로써 판단의 정확도를 높입니다.
 
-    START --> CTX --> ANA --> ACT --> END
-```
+### 2.3 관장별 페르소나 및 고유 전략
+*   각 관장에게 고유의 배틀 페르소나를 부여합니다.
+    *   **웅이 (바위 타입)**: 방어력 랭크업 기술과 장기전 중심의 전략.
+    *   **이슬이 (물 타입)**: 스피드 중심의 속전속결 및 상태이상 활용.
 
-| 노드 | 역할 |
-|---|---|
-| Context Builder | `BattlePokemon` 객체 및 배틀 데이터를 JSON/Markdown으로 요약 |
-| Strategic Analyzer | 타입 상성, HP 위협, 교체 필요성을 분석하는 추론 노드 |
-| Action Selector | 분석된 내용을 바탕으로 최적 행동을 결정 |
-
-**개발 로드맵**
-
-| 단계 | 내용 |
-|---|---|
-| 1단계 | `frontend/battle/llm.py` 내 LangChain/LangGraph 설정, 배틀 상황 요약 프롬프트 설계 |
-| 2단계 | 배틀 전용 `State` 정의, LLM 답변을 `dict` 형식으로 파싱하는 파서 구현 |
-| 3단계 | `trainer_bot.py`와 LangGraph 워크플로우 연결, 실제 배틀 테스트 |
-| 4단계 | 관장마다 서로 다른 전략(페르소나) 부여, RAG 기반 상성·도감 정보 활용 고도화 |
-
+### 3.4 배틀 메모리 및 패턴 인식
+*   현재 턴의 데이터뿐만 아니라, 해당 배틀에서 발생한 이전 턴들의 히스토리를 요약하여 유지함으로써 플레이어의 교체 패턴이나 기술 사용 경향을 분석하여 대응합니다.
