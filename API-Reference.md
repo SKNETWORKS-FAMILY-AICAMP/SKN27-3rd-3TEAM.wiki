@@ -173,22 +173,56 @@ LangGraph Hybrid RAG 추천 해설 생성 + Re-ranking + DB 저장
 
 ---
 
-## AI 배틀 `/api/v1/chat`
+## 포켓몬 `/api/v1/battle`
 
-### `POST /api/v1/chat/rap-battle`
+### `POST /api/v1/battle/process_turn`
+사용자와 봇의 선택을 받아 1턴의 시뮬레이션을 수행하고 모든 중간 과정을 반환
 
-두 포켓몬의 랩 배틀 대본 생성 (동기 응답)
-
-**Body:**
+**Request Body:**
 ```json
 {
-  "pokemon1": "피카츄",
-  "pokemon2": "파이리"
+  "user_pokemon": { "id": 25, "current_hp": 95, ... },
+  "bot_pokemon": { "id": 95, "current_hp": 100, ... },
+  "bot_party": [...],
+  "player_party": [...],
+  "user_move": { "name": "전광석화", "priority": 1, ... },
+  "bot_move": { "name": "몸통박치기", "priority": 0, ... },
+  "leader_name": "웅이"
 }
 ```
 
-### `POST /api/v1/chat/rap-battle/stream`
+**Response:**
+- `messages`: 턴 진행 중 발생하는 모든 이벤트 로그 리스트 (상태 스냅샷 포함).
+- `battle_over`: 배틀 종료 여부 (Boolean).
+- `winner`: 승자 이름 ("사용자" 또는 관장 이름).
 
-랩 배틀 대본 스트리밍 응답 (`text/event-stream`)
+### `POST /api/v1/battle/start`
+배틀에 필요한 초기 데이터를 생성하고 첫 턴의 봇 행동을 결정
 
-**Body:** 동일
+**Request Body:**
+```json
+{
+  "leader_name": "웅이" 
+}
+```
+
+**Response:**
+- `bot_party`: 초기화된 봇 포켓몬 리스트 (JSON).
+- `first_bot_move`: 첫 턴 봇의 행동 정보.
+- `quotes`: 관장의 시작 및 패배 대사.
+
+### `POST /api/v1/battle/decide_bot_move`
+현재 배틀 상태를 분석하여 봇이 수행할 최적의 행동을 결정
+
+**Request Body:**
+```json
+{
+  "bot_pokemon": { ... },
+  "player_pokemon": { ... },
+  "bot_party": [...],
+  "strategy": "llm"  // "random" 또는 "llm"
+}
+```
+
+**Response Body:**
+- `bot_move`: 선택된 기술 정보 또는 교체 명령 객체
