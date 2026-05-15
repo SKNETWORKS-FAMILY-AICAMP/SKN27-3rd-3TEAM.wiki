@@ -9,7 +9,6 @@
 3. [시퀀스 다이어그램](#3-시퀀스-다이어그램)
 4. [배틀 로직](#4-배틀-로직)
 5. [LLM 배틀 봇](#5-llm-배틀-봇)
-6. [체육관 리더](#7-체육관-리더)
 
 ---
 
@@ -23,7 +22,7 @@
 |---|---|
 | 배틀 엔진 | `backend/battle/common/processor.py` |
 | LLM 전략 봇 | Groq `llama-3.3-70b-versatile` |
-| 타입 상성 데이터 | `backend/battle/common/utils/efficacy.py` |
+| 타입 상성 | Neo4j 데이터베이스에서 로드|
 | 데미지 계산 | 스탯 · 자속 · 타입 상성 · 급소 · 상태이상 |
 
 ---
@@ -39,12 +38,12 @@ flowchart LR
     end
 
     subgraph BE["Backend"]
-        ROUTER["routers/chat.py\n배틀 API"]
-        SVC["battle/battle_service.py\n배틀 로직"
+        ROUTER["routers/battle.py\n배틀 API"]
+        SVC["battle/common/processor.py\n배틀 로직 처리"]
     end
 
     subgraph DB["Data Layer"]
-        NEO4J[("Neo4j\ntype_efficacy\nAGAINST 관계")]
+        NEO4J[("Neo4j\ntype_efficacy\nATTACK_EFFECTIVE 관계")]
         PG[("PostgreSQL\n포켓몬 스탯/기술")]
     end
 
@@ -55,9 +54,9 @@ flowchart LR
     USER --> B1
     B1 --> ROUTER
     ROUTER --> SVC
-    SVC --> NEO4J & PG
-    SVC --> GROQ
-    GYM --> SVC
+    SVC --> NEO4J
+    SVC --> PG
+    SVC <--> GROQ
 ```
 
 ---
@@ -122,27 +121,77 @@ sequenceDiagram
 
 ## 4. 배틀 로직
 
-### 4-1. 데미지 계산 공식
-
+### 4-1. 선후공 판단
+```mermaid
+flowchart TD
+    Start([<입력>\n현재 출전중인 포켓몬\n양측의 행동 결정 사항]) --> SpeedCalc[선공/후공 결정]
+    
+    SpeedCalc --> Priority{우선순위 비교}
+    Priority -- "사용자 > 봇" --> UserFirst[사용자 선공]
+    Priority -- "사용자 < 봇" --> BotFirst[봇 선공]
+    Priority -- "동일" --> BaseSpeed{실제 스피드 비교}
+    BaseSpeed --> |랭크/마비 보정 적용| FinalSpeed
+    FinalSpeed -- "사용자 >= 봇" --> UserFirst --> Finalstate
+    FinalSpeed -- "사용자 < 봇" --> BotFirst --> Finalstate
+    Finalstate([최종 행동 순서])
 ```
-damage = (attack_power × type_effectiveness × STAB × critical × random_factor) × (attack_stat / defense_stat) × 수식상수
+
+### 4-2. 턴 진행
+```mermaid
+flowchart TD
+    Start([<입력>\n최종 행동 순서\n출전 포켓몬 상태]) --> ExecFirst[선공 측 행동]
+    subgraph MoveExecution [MoveProcessor]
+        ExecFirst --> CheckSwitch{교체인가?}
+        CheckSwitch -- Yes --> LogSwitch[교체 로그 기록]
+        CheckSwitch -- No --> CheckAilment{행동 방해 상태?}
+        CheckAilment -- "마비/잠듦/얼음/혼란" --> AilmentFail{행동 불능?}
+        AilmentFail -- Yes --> LogFail[불능 로그 기록]
+        AilmentFail -- No --> Accuracy{명중 판정}
+        
+        Accuracy -- Miss --> LogMiss[빗나감 로그 기록]
+        Accuracy -- Hit --> DmgCalc1[데미지 계산]
+        
+        subgraph DamageFormula [데미지 계산 디테일]
+            DmgCalc1 --> BaseDmg[기본 데미지: 2*L/5+2 * P * A/D / 50 + 2]
+            BaseDmg --> Multipliers[보정: STAB / 타입 상성 / 화상 / 급소]
+        end
+
+        Multipliers --> ApplyResult1[HP 반영 및 부가 효과 처리]
+        ApplyResult1 --> |스탯 변화 / 상태이상 부여 / 흡혈| LogResult1[최종 실행 로그 저장]
+
+    end
+
+    LogResult1 --> CheckFaint1{수비자 기절?}
+    LogSwitch --> CheckFaint1
+    LogFail --> CheckFaint1
+    LogMiss --> CheckFaint1
+
+    CheckFaint1 -- No --> CheckFlinch{풀죽음 상태?}
+    CheckFlinch -- Yes --> LogFlinch[풀죽음 로그 기록] --> EndTurn[턴 종료 처리]
+    CheckFlinch -- No --> ExecSecond[두 번째 공격자 기술 실행]
+    
+    ExecSecond --> MoveExecution2[MoveProcessor.execute\n재실행] --> EndTurn
+    
+    CheckFaint1 -- Yes --> EndTurn[턴 종료 처리]
+
+    subgraph ResidualStage [턴 종료 효과 처리]
+        EndTurn --> BurnPoison{독/화상 상태?}
+        BurnPoison -- "Yes" --> ApplyResDmg[최대 HP 1/8 또는 1/16 데미지]
+        BurnPoison -- "No" --> BattleOverCheck{파티 전멸 여부 확인}
+        ApplyResDmg --> BattleOverCheck
+    end
+    BattleOverCheck --> Finish([결과 메시지 리스트 반환])
 ```
 
-| 요소 | 설명 |
-|---|---|
-| `type_effectiveness` | Neo4j `AGAINST` 관계에서 조회 (0.25 / 0.5 / 1 / 2 / 4배) |
-| `STAB` | 자속 일치 보정 (Same Type Attack Bonus) — 1.5배 |
-| `critical` | 급소 — 확률적으로 1.5배 |
-| `random_factor` | 85~100% 범위 무작위 |
 
-### 4-2. 타입 상성 조회 (Neo4j)
+### 4-3. 타입 상성 조회 (Neo4j)
 
 ```cypher
-MATCH (:Type {name: $attacker_type})-[r:AGAINST]->(:Type {name: $defender_type})
-RETURN r.multiplier AS effectiveness
+MATCH (t1:Type)-[r:ATTACK_EFFECTIVE]->(t2:Type)
+RETURN t1.type_id as atk, t2.type_id as def, r.damage_factor as factor
 ```
 
-### 4-3. 상태이상 처리
+### 4-4. 상태이상 처리
 
 배틀 턴마다 상태이상 조건을 처리합니다.
 
@@ -153,6 +202,21 @@ RETURN r.multiplier AS effectiveness
 | 수면 (Sleep) | 1~3턴 행동 불능 |
 | 화상 (Burn) | 매 턴 최대 HP의 1/16 감소, 물리 공격 50% 감소 |
 | 얼음 (Freeze) | 20% 확률로 해동 전까지 행동 불능 |
+
+### 4-5. 데미지 계산 공식
+
+```
+base_damage = (((2 * level / 5 + 2) * power * (attacker_stat / defender_stat)) / 50 + 2)
+final_damage = base_damage * stab_multiplier * type_eff * burn_multiplier
+```
+
+| 요소 | 설명 |
+|---|---|
+| `power` | 기술 고유 위력 |
+| `attcker_stat` & `defender_stat` | 기술 관련 스탯 |
+| `stab_multiplier ` | 자속 일치 보정 (Same Type Attack Bonus) — 1.5배 |
+| `type_eff ` | Neo4j `ATTACK_EFFECTIVE` 관계에서 조회 (0.25 / 0.5 / 1 / 2 / 4배) |
+| `burn_multiplier ` | 화상 상태이상 보정 — 0.5배 |
 
 ---
 
@@ -207,57 +271,3 @@ flowchart TD
 | 3단계 | `trainer_bot.py`와 LangGraph 워크플로우 연결, 실제 배틀 테스트 |
 | 4단계 | 관장마다 서로 다른 전략(페르소나) 부여, RAG 기반 상성·도감 정보 활용 고도화 |
 
----
-
-## 6. AI 랩 배틀 (battle2.py)
-
-AI 랩 배틀은 SSE(Server-Sent Events) 스트리밍으로 Groq LLM 봇의 전략 판단 과정을 실시간으로 출력합니다.
-
-```mermaid
-sequenceDiagram
-    actor U as 사용자
-    participant FE as Streamlit Frontend
-    participant BE as FastAPI Backend
-    participant Groq as Groq LLM
-
-    U->>FE: 체육관 리더 선택 + 내 포켓몬 선택
-    FE->>BE: POST /api/v1/chat/battle/start {gym_leader, pokemon_id}
-    BE-->>FE: 배틀 초기 상태 (HP, moves, leader_intro)
-
-    loop 배틀 턴 반복
-        U->>FE: 이동기 선택
-        FE->>BE: POST /api/v1/chat/battle/stream {move, state}
-        BE->>Groq: 전략 판단 요청 (배틀 상태 JSON)
-        loop SSE 스트리밍
-            Groq-->>BE: 토큰 청크 (전략 설명)
-            BE-->>FE: data: {token, damage, hp}
-            FE-->>U: 실시간 텍스트 출력
-        end
-        BE->>BE: 데미지 계산 (STAB · 상성 · 크리티컬 · 상태이상)
-        BE-->>FE: 봇 이동기 + 데미지 결과
-
-        alt KO 판정
-            BE-->>FE: 배틀 종료 {winner, battle_log}
-        end
-    end
-```
-
----
-
-## 7. 체육관 리더
-
-관동지방 9인의 체육관 리더가 각자의 전략으로 대전합니다 (`backend/battle/gym_leaders.py`).
-
-| # | 리더 | 전문 타입 | 대표 포켓몬 |
-|---|---|---|---|
-| 1 | 브록 | 바위 | 롱스톤 |
-| 2 | 미스티 | 물 | 스타유 |
-| 3 | 마티스 | 전기 | 라이츄 |
-| 4 | 에리카 | 풀 | 나시 |
-| 5 | 분홍이 | 독 | 독파리 |
-| 6 | 블레인 | 불꽃 | 마그마 |
-| 7 | 가이오스 | 물 | 왕수 |
-| 8 | 사카키 | 땅 | 갸라도스 |
-| 9 | (라이벌) | 혼합 | 리자몽 |
-
-각 리더는 고유한 팀 구성과 전략 패턴을 가지며, LLM 전략 모드에서는 리더별 페르소나가 프롬프트에 주입됩니다.
