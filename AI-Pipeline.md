@@ -1,5 +1,3 @@
-# AI chatbot pipeline
-
 **챗봇 멀티툴 에이전트** — SQL · Vector · Graph 도구 자동 선택 + RRF 하이브리드 검색
 
 ---
